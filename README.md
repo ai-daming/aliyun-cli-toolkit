@@ -1,16 +1,22 @@
 # aliyun-cli-toolkit
 
-两个无状态的 Go CLI，把"上传/读取阿里云 OSS 资源"和"阿里云身份证 OCR+核验"从任何宿主应用里解耦出来。
+两个独立的 Go CLI，把"上传/读取阿里云 OSS 资源"和"阿里云身份证 OCR+核验"从任何宿主应用里解耦出来。
 
 - **`aliyun-media-cli`** — 阿里云 OSS：upload / sign-upload / inspect-upload / resolve / stat / list / delete
 - **`aliyun-idcard-cli`** — 阿里云 CloudAuth：身份证 OCR + 二要素核验
 
 ## 特点
 
-- **无状态**：每次调用独立，读 profile → 计算 → 输出 → 退出。不保活。
+- **无需常驻进程**。浏览器签发和确认可在本机复用有时限的 STS 会话。
 - **单二进制**：Go 编译，零运行时依赖。拷过去就能跑。
 - **JSON I/O**：stdout 永远是机器可读 JSON；退出码标识成败。适合脚本、CI、Agent 调用。
 - **Unix 组合**：两个 CLI 互不依赖，通过管道/编排协作。
+
+## 浏览器多图上传
+
+在 `sign-upload` 和 `inspect-upload` 上同时传入 `--session-prefix tenant/profile/gallery/`，值必须是服务端生成的对象路径的直接父目录（含末尾斜杠）。私密材料两次都传 `--private`。未指定目录时沿用单对象授权。只在同一权限范围内使用目录会话，切勿让浏览器决定目录。签名表单仍然逐文件生成。
+
+缓存位于 profile 根目录下的 `browser-sts/`。目录仅运行用户可访问，文件含临时凭证，不要提交、记录或备份。可在 CLI 停止使用时清除。有效期与刷新策略见[设计说明](docs/DESIGN.md#浏览器直传sign-upload-和-inspect-upload)。
 
 ## 快速开始
 

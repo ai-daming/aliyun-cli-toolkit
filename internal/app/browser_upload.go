@@ -14,13 +14,18 @@ type browserUploadClient interface {
 	InspectBrowserUpload(context.Context, string) (oss.UploadedHeader, error)
 }
 
-type browserUploadClientFactory func(profile.Profile) (browserUploadClient, error)
+type browserUploadClientFactory func(profile.Profile, string, bool) (browserUploadClient, error)
 
-func defaultBrowserUploadClient(p profile.Profile) (browserUploadClient, error) {
-	return oss.NewClient(p)
+func defaultBrowserUploadClient(p profile.Profile, prefix string, private bool) (browserUploadClient, error) {
+	c, err := oss.NewClient(p)
+	if err == nil {
+		c.UploadPrefix = prefix
+		c.InspectPrivate = private
+	}
+	return c, err
 }
 
-func loadBrowserUploadClient(profileName, key string, factory browserUploadClientFactory) (browserUploadClient, string, error) {
+func loadBrowserUploadClient(profileName, key, prefix string, private bool, factory browserUploadClientFactory) (browserUploadClient, string, error) {
 	name, err := validateProfileName(profileName)
 	if err != nil {
 		return nil, "", err
@@ -33,7 +38,7 @@ func loadBrowserUploadClient(profileName, key string, factory browserUploadClien
 	if err != nil {
 		return nil, "", commandError("PROFILE_ERROR")
 	}
-	client, err := factory(p)
+	client, err := factory(p, prefix, private)
 	if err != nil {
 		return nil, "", commandError("PROFILE_ERROR")
 	}
@@ -45,13 +50,13 @@ func newSignUploadCmd() *cobra.Command {
 }
 
 func newSignUploadCmdWithFactory(factory browserUploadClientFactory) *cobra.Command {
-	var profileName, key, contentType string
+	var profileName, key, contentType, prefix string
 	var size int64
 	var private bool
 	cmd := &cobra.Command{
 		Use: "sign-upload", Short: "Sign a short-lived OSS form for one browser upload", Args: rejectPositionalArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client, validatedKey, err := loadBrowserUploadClient(profileName, key, factory)
+			client, validatedKey, err := loadBrowserUploadClient(profileName, key, prefix, private, factory)
 			if err != nil {
 				return err
 			}
@@ -67,6 +72,7 @@ func newSignUploadCmdWithFactory(factory browserUploadClientFactory) *cobra.Comm
 	}
 	setSafeFlagErrors(cmd)
 	cmd.Flags().StringVar(&profileName, "profile", "", "Profile name")
+	cmd.Flags().StringVar(&prefix, "session-prefix", "", "Share browser STS within this exact parent directory (trailing slash)")
 	cmd.Flags().StringVar(&key, "key", "", "Exact object key")
 	cmd.Flags().StringVar(&contentType, "content-type", "", "Expected MIME type")
 	cmd.Flags().Int64Var(&size, "size", 0, "Exact file length in bytes")
@@ -82,11 +88,12 @@ func newInspectUploadCmd() *cobra.Command {
 }
 
 func newInspectUploadCmdWithFactory(factory browserUploadClientFactory) *cobra.Command {
-	var profileName, key string
+	var profileName, key, prefix string
+	var private bool
 	cmd := &cobra.Command{
 		Use: "inspect-upload", Short: "Read metadata and a bounded file header from OSS", Args: rejectPositionalArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client, validatedKey, err := loadBrowserUploadClient(profileName, key, factory)
+			client, validatedKey, err := loadBrowserUploadClient(profileName, key, prefix, private, factory)
 			if err != nil {
 				return err
 			}
@@ -102,7 +109,9 @@ func newInspectUploadCmdWithFactory(factory browserUploadClientFactory) *cobra.C
 	}
 	setSafeFlagErrors(cmd)
 	cmd.Flags().StringVar(&profileName, "profile", "", "Profile name")
+	cmd.Flags().StringVar(&prefix, "session-prefix", "", "Share browser STS within this exact parent directory (trailing slash)")
 	cmd.Flags().StringVar(&key, "key", "", "Exact object key")
+	cmd.Flags().BoolVar(&private, "private", false, "Use the private upload session")
 	_ = cmd.MarkFlagRequired("profile")
 	_ = cmd.MarkFlagRequired("key")
 	return cmd

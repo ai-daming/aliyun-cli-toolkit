@@ -36,13 +36,7 @@ func (c *Client) SignBrowserUpload(ctx context.Context, key, contentType string,
 	if private {
 		acl = "private"
 	}
-	policy, err := buildScopedObjectPolicy(c.prof.Bucket, "oss:PutObject", key, &policyCondition{
-		StringEquals: map[string]string{"oss:x-oss-object-acl": acl},
-	})
-	if err != nil {
-		return UploadForm{}, err
-	}
-	creds, err := c.assumeRole(policy)
+	creds, err := c.browserRole(ctx, key, acl, true)
 	if err != nil {
 		return UploadForm{}, err
 	}
@@ -74,7 +68,7 @@ func buildUploadForm(bucket, region, endpoint, key, contentType, acl string, siz
 		target.Path != "" || target.RawQuery != "" || target.Fragment != "" {
 		return UploadForm{}, fmt.Errorf("invalid browser upload endpoint")
 	}
-	expiry := now.UTC().Truncate(time.Second).Add(10 * time.Minute)
+	expiry := now.UTC().Truncate(time.Second).Add(formLifetime)
 	date := now.UTC().Format("20060102")
 	scope := date + "/" + region + "/oss/aliyun_v4_request"
 	fields := map[string]string{
@@ -132,7 +126,11 @@ func (c *Client) InspectBrowserUpload(ctx context.Context, key string) (Uploaded
 	if err := ctx.Err(); err != nil {
 		return UploadedHeader{}, err
 	}
-	creds, err := c.assumeObjectRole("oss:GetObject", key)
+	acl := "default"
+	if c.InspectPrivate {
+		acl = "private"
+	}
+	creds, err := c.browserRole(ctx, key, acl, false)
 	if err != nil {
 		return UploadedHeader{}, err
 	}
