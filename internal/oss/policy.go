@@ -63,10 +63,10 @@ func buildListPolicy(bucket, prefix string) (string, error) {
 	})
 }
 
-func encodePolicy(statement policyStatement) (string, error) {
+func encodePolicy(statements ...policyStatement) (string, error) {
 	encoded, err := json.Marshal(sessionPolicy{
 		Version:   "1",
-		Statement: []policyStatement{statement},
+		Statement: statements,
 	})
 	if err != nil {
 		return "", err

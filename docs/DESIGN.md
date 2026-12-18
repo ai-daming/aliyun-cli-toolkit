@@ -5,7 +5,7 @@
 
 ## 一句话
 
-两个无状态的 Go CLI，把"上传/读取阿里云 OSS 资源"和"阿里云身份证 OCR+核验"从任何宿主应用里解耦出来。任何脚本、服务、Agent 都能用同一套工具操作资源，而不必各自集成云 SDK、各自持有凭证逻辑。
+两个独立的 Go CLI，把"上传/读取阿里云 OSS 资源"和"阿里云身份证 OCR+核验"从任何宿主应用里解耦出来。任何脚本、服务、Agent 都能用同一套工具操作资源，而不必各自集成云 SDK、各自持有凭证逻辑。
 
 ## 为什么做这个
 
@@ -15,11 +15,11 @@ Mamamate（一个月嫂/妈妈服务平台）的 Java server 现在把阿里云 
 - **凭证逻辑绑死在应用里**：任何想操作资源的新调用方（内部 CLI、飞书 Agent、未来的 AI agent）要么重写一遍 OSS 集成，要么借道 server。
 - **无法跨项目复用**：资源操作能力和业务应用耦合，换个项目又得来一遍。
 
-我们把这两块能力抽成独立的、无状态的 CLI。Mamamate 变成它们的消费者之一；其它任何场景也能直接用。
+我们把这两块能力抽成独立的 CLI。Mamamate 变成它们的消费者之一；其它任何场景也能直接用。
 
 ## 设计原则
 
-1. **无状态。** 每次调用是独立的：读 profile → 计算 → 输出 → 退出。不保活、不缓存连接、不依赖外部存储。跑完即走。
+1. **单次调用后退出。** 浏览器目录会话可使用本地文件缓存，丢失后重新申请。
 2. **单二进制。** Go 编译产物，零运行时依赖。`scp` + `chmod +x` 即用。交叉编译覆盖 linux/mac/windows × amd64/arm64。
 3. **JSON in / JSON out。** stdout 永远是机器可读的 JSON；人读信息走 stderr。退出码：0 成功，非零失败（失败时 stderr 也给 JSON error）。
 4. **一个云厂商，一套工具。** 不做跨云抽象——每个云的 OSS/身份核验 API 都不一样，硬抽象是过度设计。本项目绑死阿里云，命名也明示（`aliyun-*`）。要支持别的云，另起项目。
@@ -121,9 +121,15 @@ stdout（private）——注意 `url` 字段缺省：
 ### 浏览器直传：sign-upload 和 inspect-upload
 
 - `sign-upload --profile NAME --key KEY --content-type TYPE --size BYTES [--private]` 返回 `url`、`fields` 和 `expiresAt`。表单有效期为 10 分钟，大小为 1 字节至 20 MiB，支持 JPEG、PNG、WebP 和 PDF。浏览器原样提交各字段，再追加一个 `file`。
-- OSS V4 policy 约束对象 key、精确字节数、`x-oss-content-type`、ACL 和禁止覆盖。STS 会话也将写权限约束到单 key、`oss:PutObject` 和指定 ACL。私密对象使用 `private`，公开对象使用 `default` 并继承 Bucket ACL。
-- `inspect-upload --profile NAME --key KEY` 使用独立的单对象 `oss:GetObject` 会话。对象存在时返回 `exists`、`size`、`contentType` 和 Base64 编码的 `header`。先读取元数据，再按 ETag 有条件地读取最多 32 字节。对象不存在时返回 `{"exists":false}`。
+- OSS V4 policy 约束对象 key、精确字节数、`x-oss-content-type`、ACL 和禁止覆盖。STS 写入条件仍限制 ACL。私密对象使用 `private`，公开对象使用 `default` 并继承 Bucket ACL。
+- `inspect-upload --profile NAME --key KEY` 读取对应对象。对象存在时返回 `exists`、`size`、`contentType` 和 Base64 编码的 `header`。先读取元数据，再按 ETag 有条件地读取最多 32 字节。对象不存在时返回 `{"exists":false}`。
 - 接入验收须在真实 OSS 验证合法表单能上传，删除或改写 ACL 和 MIME 后会被拒绝，私密对象无法匿名读取。核对 Bucket 版本控制状态并验证同名写入失败。启用或暂停版本控制时，OSS 会忽略表单的禁止覆盖设置。[阿里云 PostObject](https://help.aliyun.com/en/oss/developer-reference/postobject) · [OSS RAM Policy](https://help.aliyun.com/en/oss/user-guide/ram-policy/)
+
+#### 目录会话
+
+两个命令省略 `--session-prefix` 时各自申请单对象权限。传入该参数时，调用方负责选择已授权的直接父目录，私有材料签发和确认都加 `--private`。CLI 将 `oss:PutObject`（指定 ACL）与 `oss:GetObject` 授予该目录下的对象。临时签名密钥只供服务端使用。客户端仍只收到单个对象的表单。其他命令不复用这一会话。
+
+本机 profile 根目录中的 `browser-sts/` 按配置和实际策略的摘要隔离文件。进程加锁后复查，按 STS 返回的到期时间判断能否复用。签发须余下超过 11 分钟，确认须超过 1 分钟。缺失、损坏、过期时重新申请并原子替换。目录不可用时直接申请。按需刷新，无后台清理任务。
 
 ### 子命令：resolve
 
@@ -314,7 +320,7 @@ aliyun-cli-toolkit/
 
 - 凭证存本地配置文件，权限 0600，不进 git，不在命令行明文传。
 - 私密对象只通过短时签名 URL 暴露（默认 15 分钟 TTL，可调但有上限）。
-- STS AssumeRole 用最小权限 policy（对应 Mamamate 现有的 `buildObjectPolicy`：单对象、单 action）。
+- 浏览器目录会话允许目录读写，其他操作沿用各自的权限策略。
 - idcard 核验结果里的 `idCard` 字段是明文身份证号——调用方有责任妥善处理；CLI 不在本地留存核验结果。
 - profile 文件路径支持 `ALIYUN_MEDIA_CLI_HOME` / `ALIYUN_IDCARD_CLI_HOME` 覆盖，便于容器场景挂载 secret。
 
@@ -332,7 +338,7 @@ aliyun-cli-toolkit/
 
 - **许可证**：MIT（最宽松，利于采纳）。
 - **命名**：`aliyun-cli-toolkit`。如果未来阿里云有意见再改。
-- **README**：中英双语，开宗明义"无状态 CLI、单二进制、JSON I/O"。
+- **README**：中英双语，开宗明义"无需常驻服务、单二进制、JSON I/O"。
 - **示例**：放 `examples/` 下，覆盖：简单上传、私密读、身份证核验编排、CI 场景、飞书 Agent 场景。
 - **CI**：GitHub Actions，每个 PR 跑 test + vet + 跨平台 build；release 自动产出各平台二进制。
 - **语义化版本**：v0.x 期间契约可能变；v1.0 锁定 JSON schema。
@@ -341,4 +347,3 @@ aliyun-cli-toolkit/
 
 - `resolve` 对不存在的 key 的行为（报错 vs 返回 exists:false）——倾向报错 + 非零退出码，因为 resolve 的语义是"给我这个对象的 URL"，对象不存在是异常。
 - 是否需要 `cp`（对象复制）或批量删除——当前不做；`list` 与单 key 幂等 `delete` 已按独立组件契约提供。
-- STS 凭证在单次 CLI 进程内的复用（一个进程内多次操作可共享一次 AssumeRole 的结果）——实现细节，不暴露给外部。
