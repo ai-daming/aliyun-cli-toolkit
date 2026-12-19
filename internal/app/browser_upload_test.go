@@ -38,7 +38,10 @@ func (f *browserUploadFixture) InspectBrowserUpload(_ context.Context, key strin
 func TestBrowserUploadCommandsAcceptFlagsAndReturnJSON(t *testing.T) {
 	profileName := saveCommandTestProfile(t)
 	fixture := &browserUploadFixture{}
-	factory := func(p profile.Profile) (browserUploadClient, error) {
+	factory := func(p profile.Profile, prefix string, private bool) (browserUploadClient, error) {
+		if prefix != "media/" || !private {
+			t.Error("missing session scope")
+		}
 		if p.Name != profileName {
 			t.Fatalf("wrong profile %q", p.Name)
 		}
@@ -48,7 +51,7 @@ func TestBrowserUploadCommandsAcceptFlagsAndReturnJSON(t *testing.T) {
 	var stdout bytes.Buffer
 	sign := newSignUploadCmdWithFactory(factory)
 	sign.SetOut(&stdout)
-	sign.SetArgs([]string{"--profile", profileName, "--key", "media/a.jpg", "--content-type", "image/jpeg", "--size", "3", "--private"})
+	sign.SetArgs([]string{"--profile", profileName, "--session-prefix", "media/", "--key", "media/a.jpg", "--content-type", "image/jpeg", "--size", "3", "--private"})
 	if err := sign.Execute(); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +67,7 @@ func TestBrowserUploadCommandsAcceptFlagsAndReturnJSON(t *testing.T) {
 	stdout.Reset()
 	inspect := newInspectUploadCmdWithFactory(factory)
 	inspect.SetOut(&stdout)
-	inspect.SetArgs([]string{"--profile", profileName, "--key", "media/b.jpg"})
+	inspect.SetArgs([]string{"--profile", profileName, "--session-prefix", "media/", "--private", "--key", "media/b.jpg"})
 	if err := inspect.Execute(); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +104,7 @@ func TestBrowserUploadCommandsValidateInputAndSanitizeErrors(t *testing.T) {
 		})
 	}
 
-	factory := func(profile.Profile) (browserUploadClient, error) {
+	factory := func(profile.Profile, string, bool) (browserUploadClient, error) {
 		return &browserUploadFixture{providerError: errors.New("private-provider-error-canary")}, nil
 	}
 	for _, tt := range []struct {

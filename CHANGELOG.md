@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-19
+
+### Added
+
+- `sign-upload` 和 `inspect-upload` 支持 `--session-prefix`，在同一配置、直接父目录和访问级别内跨进程复用临时凭证。私密文件在两步中都传 `--private`。
+- 浏览器仍使用逐文件的受限表单。省略目录参数时保留原有单对象行为。
+
+## [0.3.0] - 2026-11-23
+
 ### Added
 
 - `aliyun-media-cli sign-upload` 签发短时、单对象的 OSS V4 浏览器直传表单。

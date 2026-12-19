@@ -1,6 +1,5 @@
 // Package oss wraps the Alibaba Cloud OSS SDK + STS AssumeRole flow.
-// Each operation receives temporary credentials scoped to its exact action and
-// object key or list prefix; no consumer-specific storage semantics live here.
+// Storage scopes are supplied by callers. No application-specific paths live here.
 package oss
 
 import (
@@ -28,6 +27,10 @@ const (
 
 // Client performs OSS operations against the bucket configured in a Profile.
 type Client struct {
+	// UploadPrefix selects the exact parent directory for a browser session.
+	// Empty keeps single-object credentials. InspectPrivate selects its ACL for reads.
+	UploadPrefix     string
+	InspectPrivate   bool
 	prof             profile.Profile
 	stsClient        *sts.Client
 	ossClientOptions []oss.ClientOption
@@ -92,9 +95,10 @@ type UploadResult struct {
 
 // stsCreds holds temporary credentials returned by AssumeRole.
 type stsCreds struct {
-	ak    string
-	sk    string
-	token string
+	ak      string
+	sk      string
+	token   string
+	expires time.Time
 }
 
 // assumeRole obtains STS temporary credentials scoped by a serialized policy.
@@ -121,10 +125,15 @@ func (c *Client) assumeRole(policy string) (*stsCreds, error) {
 		return nil, fmt.Errorf("STS returned incomplete credentials")
 	}
 	cr := resp.Body.Credentials
+	var expires time.Time
+	if cr.Expiration != nil {
+		expires, _ = time.Parse(time.RFC3339, *cr.Expiration)
+	}
 	return &stsCreds{
-		ak:    *cr.AccessKeyId,
-		sk:    *cr.AccessKeySecret,
-		token: *cr.SecurityToken,
+		ak:      *cr.AccessKeyId,
+		sk:      *cr.AccessKeySecret,
+		token:   *cr.SecurityToken,
+		expires: expires,
 	}, nil
 }
 
