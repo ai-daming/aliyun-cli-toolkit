@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-22
+
+### Changed
+
+- `inspect-upload` 用一次 OSS 范围读取检查文件头、完整长度、类型和 ETag，减少跨云往返。命令参数和输出兼容旧版。
+
 ## [0.4.0] - 2026-12-19
 
 ### Added
