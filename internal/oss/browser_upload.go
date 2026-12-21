@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	sdk "github.com/aliyun/aliyun-oss-go-sdk/oss"
@@ -142,24 +144,38 @@ func (c *Client) InspectBrowserUpload(ctx context.Context, key string) (Uploaded
 	if err != nil {
 		return UploadedHeader{}, err
 	}
-	meta, err := bucket.GetObjectDetailedMeta(key, sdk.WithContext(ctx))
+	// Take metadata and the prefix from one response, so there is no
+	// second network round trip or version change between HEAD and GET.
+	result, err := bucket.DoGetObject(&sdk.GetObjectRequest{ObjectKey: key},
+		[]sdk.Option{sdk.Range(0, 31), sdk.WithContext(ctx)})
 	if err != nil {
 		if isNotFound(err) {
 			return UploadedHeader{}, nil
 		}
 		return UploadedHeader{}, err
 	}
-	size, err := strconv.ParseInt(meta.Get("Content-Length"), 10, 64)
-	if err != nil || size < 1 || meta.Get("ETag") == "" {
+	resp := result.Response
+	defer resp.Body.Close()
+	meta := resp.Headers
+	length, err := strconv.ParseInt(meta.Get("Content-Length"), 10, 64)
+	if err != nil || length < 1 || length > 32 || meta.Get("ETag") == "" || meta.Get("Content-Type") == "" {
 		return UploadedHeader{}, fmt.Errorf("invalid uploaded object metadata")
 	}
-	body, err := bucket.GetObject(key, sdk.Range(0, min(31, size-1)), sdk.IfMatch(meta.Get("ETag")), sdk.WithContext(ctx))
-	if err != nil {
-		return UploadedHeader{}, err
+	size := length
+	span := meta.Get("Content-Range")
+	if resp.StatusCode == http.StatusPartialContent {
+		// Content-Length describes the fragment. Validate both bounds against
+		// the complete length in Content-Range before trusting that length.
+		_, total, _ := strings.Cut(span, "/")
+		size, err = strconv.ParseInt(total, 10, 64)
+		if err != nil || length != min(size, 32) || span != fmt.Sprintf("bytes 0-%d/%d", length-1, size) {
+			return UploadedHeader{}, fmt.Errorf("invalid uploaded object range")
+		}
+	} else if resp.StatusCode != http.StatusOK || span != "" {
+		return UploadedHeader{}, fmt.Errorf("unexpected uploaded object response")
 	}
-	defer body.Close()
-	prefix, err := io.ReadAll(io.LimitReader(body, 32))
-	if err != nil {
+	prefix := make([]byte, length)
+	if _, err := io.ReadFull(resp.Body, prefix); err != nil {
 		return UploadedHeader{}, err
 	}
 	return UploadedHeader{Exists: true, Size: size, ContentType: meta.Get("Content-Type"), Header: prefix}, nil
