@@ -122,7 +122,7 @@ stdout（private）——注意 `url` 字段缺省：
 
 - `sign-upload --profile NAME --key KEY --content-type TYPE --size BYTES [--private]` 返回 `url`、`fields` 和 `expiresAt`。表单有效期为 10 分钟，大小为 1 字节至 20 MiB，支持 JPEG、PNG、WebP 和 PDF。浏览器原样提交各字段，再追加一个 `file`。
 - OSS V4 policy 约束对象 key、精确字节数、`x-oss-content-type`、ACL 和禁止覆盖。STS 写入条件仍限制 ACL。私密对象使用 `private`，公开对象使用 `default` 并继承 Bucket ACL。
-- `inspect-upload --profile NAME --key KEY` 读取对应对象。对象存在时返回 `exists`、`size`、`contentType` 和 Base64 编码的 `header`。先读取元数据，再按 ETag 有条件地读取最多 32 字节。对象不存在时返回 `{"exists":false}`。
+- `inspect-upload --profile NAME --key KEY` 读取对应对象。对象存在时返回 `exists`、`size`、`contentType` 和 Base64 编码的 `header`。只发一次范围 GET，从同一响应取得 ETag、类型、完整大小和最多 32 字节的文件头。206 响应校验 Content-Range 的起止位置及总大小，200 仅接受长度不超过 32 字节的完整文件。对象不存在时返回 `{"exists":false}`。
 - 接入验收须在真实 OSS 验证合法表单能上传，删除或改写 ACL 和 MIME 后会被拒绝，私密对象无法匿名读取。核对 Bucket 版本控制状态并验证同名写入失败。启用或暂停版本控制时，OSS 会忽略表单的禁止覆盖设置。[阿里云 PostObject](https://help.aliyun.com/en/oss/developer-reference/postobject) · [OSS RAM Policy](https://help.aliyun.com/en/oss/user-guide/ram-policy/)
 
 #### 目录会话

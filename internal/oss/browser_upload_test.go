@@ -70,7 +70,7 @@ func TestBrowserUploadUsesSeparateObjectScopedWriteAndRead(t *testing.T) {
 			return
 		}
 		if request.Method != http.MethodGet || request.Header.Get("Range") != "bytes=0-31" ||
-			request.Header.Get("If-Match") != `"example"` {
+			request.Header.Get("If-Match") != "" {
 			t.Errorf("unexpected bounded read: %s %s", request.Method, request.Header.Get("Range"))
 		}
 		w.Header().Set("Content-Range", "bytes 0-31/60")
@@ -95,7 +95,7 @@ func TestBrowserUploadUsesSeparateObjectScopedWriteAndRead(t *testing.T) {
 		t.Fatalf("unexpected inspection: %+v, %v", details, err)
 	}
 	policies, calls := recorder.snapshot()
-	if len(policies) != 3 || len(calls) != 2 {
+	if len(policies) != 3 || len(calls) != 1 {
 		t.Fatalf("unexpected policy or storage calls: %v, %v", policies, calls)
 	}
 	for i, want := range []struct{ action, acl string }{
@@ -156,41 +156,43 @@ func TestBrowserUploadRejectsInvalidInputBeforeAssumingRole(t *testing.T) {
 	}
 }
 
-func TestInspectBrowserUploadHandlesMissingOrReplacedObjects(t *testing.T) {
-	for _, tt := range []struct {
-		name       string
-		headStatus int
-		withETag   bool
-		wantCalls  int
-		wantError  bool
+func TestInspectBrowserUploadSingleResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		status              int
+		etag, span, content string
+		size                int64
 	}{
-		{"missing", http.StatusNotFound, false, 1, false},
-		{"denied", http.StatusForbidden, false, 1, true},
-		{"missing ETag", http.StatusOK, false, 1, true},
-		{"replaced after HEAD", http.StatusOK, true, 2, true},
+		{"missing", 404, "", "", "", 0},
+		{"denied", 403, "", "", "", -1},
+		{"precondition failed", 412, "v", "", "", -1},
+		{"no etag", 206, "", "bytes 0-2/3", "abc", -1},
+		{"small", 200, "v", "", "abc", 3},
+		{"large full response", 200, "v", "", strings.Repeat("a", 33), -1},
+		{"small partial", 206, "v", "bytes 0-2/3", "abc", 3},
+		{"truncated", 206, "v", "bytes 0-31/99", "ab", -1},
+		{"wrong offset", 206, "v", "bytes 1-3/4", "abc", -1},
+		{"bad total", 206, "v", "bytes 0-2/*", "abc", -1},
+		{"unknown span", 206, "v", "", "abc", -1},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			client, recorder := newProtocolTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodHead {
-					if tt.headStatus == http.StatusOK {
-						w.Header().Set("Content-Length", "3")
-						if tt.withETag {
-							w.Header().Set("ETag", "\"initial\"")
-						}
-					}
-					w.WriteHeader(tt.headStatus)
-					return
+				if r.Method != "GET" || r.Header.Get("Range") != "bytes=0-31" {
+					t.Errorf("expected one ranged GET, got %s", r.Method)
 				}
-				if r.Header.Get("If-Match") != "\"initial\"" {
-					t.Errorf("missing original object condition: %q", r.Header.Get("If-Match"))
+				w.Header().Set("Content-Type", "image/jpeg")
+				w.Header().Set("ETag", tc.etag)
+				if tc.span != "" {
+					w.Header().Set("Content-Range", tc.span)
 				}
-				w.WriteHeader(http.StatusPreconditionFailed)
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.content)
 			}))
 			result, err := client.InspectBrowserUpload(context.Background(), "provider-media/tenant/profile/gallery/photo.jpg")
-			if result.Exists || (err != nil) != tt.wantError {
+			if (err != nil) != (tc.size < 0) || result.Exists != (tc.size > 0) || (tc.size > 0 && (result.Size != tc.size || string(result.Header) != tc.content)) {
 				t.Fatalf("unexpected inspection: %+v, %v", result, err)
 			}
-			if _, calls := recorder.snapshot(); len(calls) != tt.wantCalls {
+			if _, calls := recorder.snapshot(); len(calls) != 1 {
 				t.Fatalf("unexpected OSS calls: %v", calls)
 			}
 		})
